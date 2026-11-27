@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Box editor">
+<link rel="icon" href="data:,">
+<title>Box editor</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#111;color:#eee;font:16px -apple-system,system-ui,sans-serif;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#app{display:flex;flex-direction:column;height:100dvh;padding-top:env(safe-area-inset-top)}
+#top{display:flex;align-items:center;gap:8px;padding:6px 10px;background:#1c1c1e}
+#cnt{flex:1;font-weight:600;font-size:15px;line-height:1.2}
+#cnt small{display:block;font-weight:400;color:#9a9aa0;font-size:12px}
+button{font:inherit;color:#fff;background:#3a3a3c;border:0;border-radius:12px;padding:0 10px;height:46px;min-width:0}
+button:active{background:#5a5a5e}
+button.on{background:#0a84ff}
+button.ok{background:#30a14e}
+button.danger{background:#8e2a2a}
+#top button{height:38px;font-size:14px}
+#stage{flex:1;position:relative;overflow:hidden;touch-action:none;background:#000}
+#wrap{position:absolute;left:0;top:0;transform-origin:0 0;visibility:hidden}
+#wrap img{display:block;width:100%;height:100%;pointer-events:none;-webkit-user-drag:none}
+.box{position:absolute;background:rgba(0,0,0,.5);border:calc(2px*var(--k)) solid #fff}
+.box.sel{border-color:#ff453a}
+.opaque .box{background:#000;border:0}
+.opaque .h{display:none}
+.h{position:absolute;width:calc(22px*var(--k));height:calc(22px*var(--k));margin:calc(-11px*var(--k)) 0 0 calc(-11px*var(--k));background:#ff453a;border:calc(2px*var(--k)) solid #fff;border-radius:50%}
+.h::after{content:"";position:absolute;inset:calc(var(--x,14px)*-1*var(--k))}
+.h.e{border-radius:calc(6px*var(--k))}
+#msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#aaa;pointer-events:none}
+#bar{background:#1c1c1e;padding:8px 8px calc(8px + env(safe-area-inset-bottom));display:grid;gap:8px}
+.row{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px}
+#bar .big{height:58px;font-size:20px;font-weight:600}
+#bar .sm{font-size:14px}
+#login,#modal{position:fixed;inset:0;background:#111;display:none;align-items:center;justify-content:center;padding:20px;z-index:10}
+#modal{background:rgba(0,0,0,.8)}
+.card{background:#1c1c1e;border-radius:16px;padding:18px;width:100%;max-width:420px;display:grid;gap:12px}
+.card h2{margin:0;font-size:18px}
+input[type=password]{font-size:18px;height:48px;border-radius:12px;border:1px solid #444;background:#000;color:#fff;padding:0 12px;width:100%;-webkit-user-select:text;user-select:text}
+label{font-size:14px;color:#bbb;display:flex;gap:8px;align-items:center}
+.err{color:#ff6b61;font-size:14px;min-height:1em}
+.note{color:#9a9aa0;font-size:13px;line-height:1.35}
+</style></head><body>
+<div id="app">
+ <div id="top"><div id="cnt">…</div><button id="bRev">Reviewed</button><button id="bExp">Export</button></div>
+ <div id="stage"><div id="wrap"><img id="img" alt=""></div><div id="msg"></div></div>
+ <div id="bar">
+  <div class="row"><button class="big" id="bPrev">◀ Prev</button><button class="big" id="bNext">Next ▶</button></div>
+  <div class="row"><button class="sm" id="bAdd">＋ Box</button><button class="sm danger" id="bDel">Delete</button><button class="sm" id="bSm">Smaller</button><button class="sm" id="bBg">Bigger</button></div>
+  <div class="row"><button class="sm" id="bUndo">Undo</button><button class="sm" id="bReset">Reset</button><button class="sm" id="bFit">Fit</button><button class="sm" id="bPrev2">Preview</button></div>
+ </div>
+</div>
+<div id="login"><form class="card" id="lf"><h2>Box editor</h2>
+ <input type="password" id="pw" placeholder="Password" autocomplete="current-password" autofocus>
+ <label><input type="checkbox" id="rem" checked> Remember on this device</label>
+ <button id="go" type="submit" class="on">Unlock</button><div class="err" id="lerr"></div>
+ <div class="note">Photos are encrypted; they are decrypted only in this browser.</div></form></div>
+<div id="modal"><div class="card"><h2>Export boxes</h2><div class="note" id="xsum"></div>
+ <button id="xShare" class="on">Share / save JSON file</button><button id="xCopy">Copy JSON</button><button id="xDl">Download JSON</button>
+ <button id="xLock">Lock &amp; forget password</button><button id="xClose">Close</button><div class="note" id="xmsg"></div></div></div>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const LS='eme_state_v1',KS='eme_key_v1';
+let CFG,DATA,KEY,ORDER,IMGS,state={edits:{},idx:0},idx=0,selB=-1,opaque=false,undo=[];
+let view={z:1,tx:0,ty:0},fitZ=1,W=0,H=0,cache=new Map(),loadTok=0;
+const b64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+async function decrypt(buf){const u=new Uint8Array(buf);return crypto.subtle.decrypt({name:'AES-GCM',iv:u.slice(0,12)},KEY,u.slice(12))}
+async function fetchDec(p){const r=await fetch(p,{cache:'force-cache'});if(!r.ok)throw new Error('fetch '+p);return decrypt(await r.arrayBuffer())}
+async function deriveKey(pw){const m=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveKey']);
+ return crypto.subtle.deriveKey({name:'PBKDF2',salt:b64(CFG.salt),iterations:CFG.iter,hash:'SHA-256'},m,{name:'AES-GCM',length:256},true,['encrypt','decrypt'])}
+async function unlock(key,remember){KEY=key;
+ DATA=JSON.parse(new TextDecoder().decode(await fetchDec('boxes.bin')));ORDER=DATA.order;IMGS=DATA.images;
+ if(remember)localStorage.setItem(KS,JSON.stringify(await crypto.subtle.exportKey('jwk',key)));
+ $('login').style.display='none';start()}
+async function init(){
+ CFG=await (await fetch('config.json')).json();
+ const k=localStorage.getItem(KS);
+ if(k){try{await unlock(await crypto.subtle.importKey('jwk',JSON.parse(k),'AES-GCM',true,['encrypt','decrypt']),false);return}catch(e){localStorage.removeItem(KS)}}
+ $('login').style.display='flex'}
+$('lf').onsubmit=async e=>{e.preventDefault();$('lerr').textContent='';$('go').disabled=true;$('go').textContent='Unlocking…';
+ try{await unlock(await deriveKey($('pw').value.trim()),$('rem').checked);$('pw').value=''}
+ catch(err){$('lerr').textContent='Wrong password';}
+ $('go').disabled=false;$('go').textContent='Unlock'};
+function save(){try{localStorage.setItem(LS,JSON.stringify(state))}catch(e){}}
+function ed(id){return state.edits[id]||(state.edits[id]={boxes:IMGS[id].boxes.map(b=>b.slice()),reviewed:false})}
+const cur=()=>ORDER[idx], boxes=()=>ed(cur()).boxes;
+function start(){try{const s=JSON.parse(localStorage.getItem(LS)||'null');if(s&&s.edits)state=s}catch(e){}
+ idx=Math.min(Math.max(state.idx||0,0),ORDER.length-1);show(idx)}
+async function getImg(i){const id=ORDER[i];
+ if(cache.has(id))return cache.get(id);
+ const url=URL.createObjectURL(new Blob([await fetchDec('i/'+i+'.bin')],{type:'image/jpeg'}));
+ cache.set(id,url);
+ while(cache.size>6){const old=[...cache.keys()].find(k=>k!==id&&k!==ORDER[idx]);if(!old)break;URL.revokeObjectURL(cache.get(old));cache.delete(old)}
+ return url}
+async function show(i){idx=i;state.idx=i;save();selB=-1;undo=[];const tok=++loadTok,id=ORDER[i];
+ $('wrap').style.visibility='hidden';$('msg').textContent='Loading…';updTop();
+ let url;try{url=await getImg(i)}catch(e){$('msg').textContent='Load failed';return}
+ if(tok!==loadTok)return;
+ const im=$('img');im.onload=()=>{if(tok!==loadTok)return;W=im.naturalWidth;H=im.naturalHeight;
+  $('wrap').style.width=W+'px';$('wrap').style.height=H+'px';$('msg').textContent='';
+  if(boxes().length===1)selB=0;fit();$('wrap').style.visibility='visible';render()};
+ im.src=url;
+ [i+1,i-1].forEach(j=>{if(j>=0&&j<ORDER.length)getImg(j).catch(()=>{})})}
+function updTop(){const id=cur(),n=ORDER.filter(x=>state.edits[x]&&state.edits[x].reviewed).length;
+ $('cnt').innerHTML=(idx+1)+' / '+ORDER.length+' &nbsp;'+id+'<small>'+(IMGS[id].label||'')+' · reviewed '+n+'</small>';
+ const r=state.edits[id]&&state.edits[id].reviewed;$('bRev').className=r?'ok':'';$('bRev').textContent=r?'✓ Reviewed':'Reviewed';
+ $('bPrev').disabled=idx===0;$('bNext').disabled=idx===ORDER.length-1;$('bPrev').style.opacity=idx===0?.4:1;$('bNext').style.opacity=idx===ORDER.length-1?.4:1}
+let lastZ=0;
+function apply(){const w=$('wrap');w.style.transform=`translate(${view.tx}px,${view.ty}px) scale(${view.z})`;w.style.setProperty('--k',1/view.z);if(W&&Math.abs(view.z/lastZ-1)>.02){lastZ=view.z;render()}}
+function fit(){const s=$('stage'),r=s.getBoundingClientRect();fitZ=Math.min(r.width/W,r.height/H);view.z=fitZ;view.tx=(r.width-W*fitZ)/2;view.ty=(r.height-H*fitZ)/2;apply()}
+function render(){const w=$('wrap');w.querySelectorAll('.box').forEach(e=>e.remove());w.classList.toggle('opaque',opaque);
+ boxes().forEach((b,i)=>{const d=document.createElement('div');d.className='box'+(i===selB&&!opaque?' sel':'');d.dataset.b=i;
+  Object.assign(d.style,{left:b[0]+'px',top:b[1]+'px',width:(b[2]-b[0])+'px',height:(b[3]-b[1])+'px'});
+  if(i===selB&&!opaque){const sw=(b[2]-b[0])*view.z,sh=(b[3]-b[1])*view.z,ext=Math.max(0,Math.min(14,(Math.min(sw,sh)-30)/4));
+   d.style.setProperty('--x',ext+'px');
+   [['nw',0,0],['ne',1,0],['sw',0,1],['se',1,1],['n',.5,0],['s',.5,1],['w',0,.5],['e',1,.5]].filter(([n])=>!((n==='n'||n==='s')&&sh<50)&&!((n==='w'||n==='e')&&sw<50)).forEach(([n,x,y])=>{
+   const h=document.createElement('div');h.className='h'+(n.length===1?' e':'');h.dataset.h=n;h.dataset.b=i;h.style.left=x*100+'%';h.style.top=y*100+'%';d.appendChild(h)})}
+  w.appendChild(d)});
+ $('bPrev2').className=opaque?'on':'';$('bPrev2').textContent=opaque?'Edit':'Preview'}
+function pushUndo(){undo.push(JSON.stringify(boxes()));if(undo.length>50)undo.shift()}
+function commit(){save();render();updTop()}
+// ---- gestures
+const pts=new Map();let mode=null,g={};
+const st=$('stage');
+function toImg(cx,cy){const r=st.getBoundingClientRect();return[(cx-r.left-view.tx)/view.z,(cy-r.top-view.ty)/view.z]}
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+st.addEventListener('pointerdown',e=>{if(!W)return;st.setPointerCapture(e.pointerId);pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(pts.size===2){startPinch();return}
+ if(pts.size>2)return;
+ const t=e.target,bi=t.dataset&&t.dataset.b!==undefined?+t.dataset.b:-1;
+ if(opaque){mode='pan';g={x:e.clientX,y:e.clientY,tx:view.tx,ty:view.ty};return}
+ if(t.dataset&&t.dataset.h&&bi===selB){pushUndo();mode='resize';g={h:t.dataset.h,b:bi,s:boxes()[bi].slice(),p:toImg(e.clientX,e.clientY)}}
+ else if(bi>=0){if(selB!==bi){selB=bi;render()}pushUndo();mode='move';g={b:bi,s:boxes()[bi].slice(),p:toImg(e.clientX,e.clientY),moved:false}}
+ else{if(selB!==-1){selB=-1;render()}mode='pan';g={x:e.clientX,y:e.clientY,tx:view.tx,ty:view.ty}}});
+function startPinch(){if(mode==='move'||mode==='resize'){const u=undo.pop();if(u)ed(cur()).boxes=JSON.parse(u);render()}
+ const [a,b]=[...pts.values()];mode='pinch';g={d:Math.hypot(a.x-b.x,a.y-b.y)||1,z:view.z,tx:view.tx,ty:view.ty,mx:(a.x+b.x)/2,my:(a.y+b.y)/2}}
+st.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId))return;pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(mode==='pinch'&&pts.size>=2){const [a,b]=[...pts.values()],r=st.getBoundingClientRect();
+  const d=Math.hypot(a.x-b.x,a.y-b.y),z=clamp(g.z*d/g.d,fitZ*.9,fitZ*10),mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
+  const ix=(g.mx-r.left-g.tx)/g.z,iy=(g.my-r.top-g.ty)/g.z;
+  view.z=z;view.tx=mx-r.left-ix*z;view.ty=my-r.top-iy*z;apply();return}
+ if(pts.size>1)return;
+ if(mode==='pan'){view.tx=g.tx+e.clientX-g.x;view.ty=g.ty+e.clientY-g.y;apply()}
+ else if(mode==='move'){const p=toImg(e.clientX,e.clientY),s=g.s,w=s[2]-s[0],h=s[3]-s[1];
+  const nx=clamp(s[0]+p[0]-g.p[0],0,W-w),ny=clamp(s[1]+p[1]-g.p[1],0,H-h);
+  const b=boxes()[g.b];b[0]=Math.round(nx);b[1]=Math.round(ny);b[2]=Math.round(nx+w);b[3]=Math.round(ny+h);g.moved=true;liveUpd(g.b)}
+ else if(mode==='resize'){const p=toImg(e.clientX,e.clientY),s=g.s,h=g.h,b=boxes()[g.b],M=6;
+  let [x0,y0,x1,y1]=s;const dx=p[0]-g.p[0],dy=p[1]-g.p[1];
+  if(h.includes('w'))x0=clamp(s[0]+dx,0,s[2]-M);if(h.includes('e'))x1=clamp(s[2]+dx,s[0]+M,W);
+  if(h.includes('n'))y0=clamp(s[1]+dy,0,s[3]-M);if(h.includes('s'))y1=clamp(s[3]+dy,s[1]+M,H);
+  b[0]=Math.round(x0);b[1]=Math.round(y0);b[2]=Math.round(x1);b[3]=Math.round(y1);liveUpd(g.b)}});
+function liveUpd(i){const b=boxes()[i],d=$('wrap').querySelector('.box[data-b="'+i+'"]');
+ if(d)Object.assign(d.style,{left:b[0]+'px',top:b[1]+'px',width:(b[2]-b[0])+'px',height:(b[3]-b[1])+'px'})}
+function endp(e){pts.delete(e.pointerId);
+ if(pts.size===0){if(mode==='move'||mode==='resize'){const b=boxes()[g.b];if(JSON.stringify(b)===JSON.stringify(g.s))undo.pop();else commit()}mode=null}
+ else if(pts.size===1&&mode==='pinch'){const p=[...pts.values()][0];mode='pan';g={x:p.x,y:p.y,tx:view.tx,ty:view.ty}}}
+st.addEventListener('pointerup',endp);st.addEventListener('pointercancel',endp);
+st.addEventListener('wheel',e=>{e.preventDefault();if(!W)return;const r=st.getBoundingClientRect(),z=clamp(view.z*Math.exp(-e.deltaY*.002),fitZ*.9,fitZ*10);
+ const ix=(e.clientX-r.left-view.tx)/view.z,iy=(e.clientY-r.top-view.ty)/view.z;view.z=z;view.tx=e.clientX-r.left-ix*z;view.ty=e.clientY-r.top-iy*z;apply()},{passive:false});
+['gesturestart','gesturechange','gestureend'].forEach(n=>document.addEventListener(n,e=>e.preventDefault()));
+document.addEventListener('touchmove',e=>{if(e.target.closest('#stage'))e.preventDefault()},{passive:false});
+window.addEventListener('resize',()=>{if(W)fit()});
+// ---- buttons
+$('bPrev').onclick=()=>idx>0&&show(idx-1);
+$('bNext').onclick=()=>idx<ORDER.length-1&&show(idx+1);
+$('bFit').onclick=()=>fit();
+$('bPrev2').onclick=()=>{opaque=!opaque;render()};
+$('bRev').onclick=()=>{const e=ed(cur());e.reviewed=!e.reviewed;save();updTop()};
+$('bAdd').onclick=()=>{if(!W)return;pushUndo();const r=st.getBoundingClientRect(),c=toImg(r.left+r.width/2,r.top+r.height/2);
+ const w=Math.min(W*.4,300),h=w/2;let x0=clamp(c[0]-w/2,0,W-w),y0=clamp(c[1]-h/2,0,H-h);
+ boxes().push([x0,y0,x0+w,y0+h].map(Math.round));selB=boxes().length-1;opaque=false;commit()};
+$('bDel').onclick=()=>{if(selB<0)return;pushUndo();boxes().splice(selB,1);selB=-1;commit()};
+function scaleSel(f){if(selB<0)return;pushUndo();const b=boxes()[selB],cx=(b[0]+b[2])/2,cy=(b[1]+b[3])/2,w=Math.max(6,(b[2]-b[0])*f),h=Math.max(6,(b[3]-b[1])*f);
+ b[0]=Math.round(clamp(cx-w/2,0,W-6));b[1]=Math.round(clamp(cy-h/2,0,H-6));b[2]=Math.round(clamp(cx+w/2,6,W));b[3]=Math.round(clamp(cy+h/2,6,H));commit()}
+$('bSm').onclick=()=>scaleSel(.9);$('bBg').onclick=()=>scaleSel(1.1);
+$('bUndo').onclick=()=>{const u=undo.pop();if(!u)return;ed(cur()).boxes=JSON.parse(u);selB=-1;commit()};
+$('bReset').onclick=()=>{if(!confirm('Reset boxes on this photo to the original?'))return;pushUndo();ed(cur()).boxes=IMGS[cur()].boxes.map(b=>b.slice());selB=-1;commit()};
+// ---- export
+function buildJSON(){const out={};ORDER.forEach(id=>{const e=state.edits[id];out[id]={size:IMGS[id].size,boxes:(e?e.boxes:IMGS[id].boxes).map(b=>b.slice()),reviewed:!!(e&&e.reviewed)}});
+ return JSON.stringify({version:1,exported_at:new Date().toISOString(),images:out},null,1)}
+function fname(){const d=new Date(),p=n=>String(n).padStart(2,'0');return`eye_mask_boxes_${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.json`}
+$('bExp').onclick=()=>{const j=JSON.parse(buildJSON()).images,n=Object.values(j).filter(x=>x.reviewed).length;
+ $('xsum').textContent=n+' of '+ORDER.length+' photos marked reviewed. Edits are also saved on this device automatically.';$('xmsg').textContent='';$('modal').style.display='flex'};
+$('xClose').onclick=()=>$('modal').style.display='none';
+$('xCopy').onclick=async()=>{try{await navigator.clipboard.writeText(buildJSON());$('xmsg').textContent='Copied to clipboard.'}catch(e){$('xmsg').textContent='Copy failed - use Share or Download.'}};
+function dl(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([buildJSON()],{type:'application/json'}));a.download=fname();document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000)}
+$('xDl').onclick=()=>{dl();$('xmsg').textContent='Download started.'};
+$('xShare').onclick=async()=>{const f=new File([buildJSON()],fname(),{type:'application/json'});
+ try{if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:'Eye mask boxes'});$('xmsg').textContent='Shared.'}else{dl();$('xmsg').textContent='Share not supported here; downloaded instead.'}}
+ catch(e){if(e&&e.name!=='AbortError'){dl();$('xmsg').textContent='Share failed; downloaded instead.'}}};
+$('xLock').onclick=()=>{localStorage.removeItem(KS);location.reload()};
+init().catch(e=>{$('msg').textContent='Error: '+e.message});
+</script></body></html>
